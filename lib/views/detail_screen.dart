@@ -235,7 +235,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
                         focusNode: _memoFocusNode,
                         maxLines: null,
                         style: TextStyle(fontSize: 18.sp, height: 1.6),
-                        decoration: const InputDecoration(hintText: '여기에 생각을 떨어뜨리세요...', border: InputBorder.none),
+                        decoration: const InputDecoration(hintText: '여기에 생각을 놓아 두세요.', border: InputBorder.none),
                         onChanged: _autoSave,
                       ),
                     ),

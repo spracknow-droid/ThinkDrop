@@ -1,4 +1,4 @@
-package com.example.thinkdrop_v0_0_1
+package com.spracknow.thinkdrop
 
 import io.flutter.embedding.android.FlutterActivity
 
