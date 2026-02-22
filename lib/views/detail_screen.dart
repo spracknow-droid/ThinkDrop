@@ -23,12 +23,17 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
   int? _currentMemoId;
   List<Comment> _comments = [];
 
+  // [추가] 실시간 수정 시간을 보여주기 위한 변수
+  DateTime? _lastModified;
+  bool _isSaving = false;
+
   @override
   void initState() {
     super.initState();
     _currentMemoId = widget.memo?.id;
     _memoController = TextEditingController(text: widget.memo?.content ?? '');
     _commentController = TextEditingController();
+    _lastModified = widget.memo?.lastActivityAt;
 
     _memoFocusNode.addListener(() => setState(() {}));
     _commentFocusNode.addListener(() => setState(() {}));
@@ -38,6 +43,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
 
   @override
   void dispose() {
+    EasyDebounce.cancel('memo-saver'); // 종료 시 디바운스 취소
     _memoFocusNode.dispose();
     _commentFocusNode.dispose();
     _memoController.dispose();
@@ -57,14 +63,27 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
 
   void _autoSave(String content) {
     if (content.isEmpty) return;
+
+    // 타이틀을 '저장 중...'으로 바꾸기 위해 상태 변경
+    if (!_isSaving) setState(() => _isSaving = true);
+
     EasyDebounce.debounce('memo-saver', const Duration(milliseconds: 500), () async {
+      final now = DateTime.now();
       final memo = Memo(
           id: _currentMemoId,
           content: content,
-          createdAt: widget.memo?.createdAt ?? DateTime.now(),
-          lastActivityAt: DateTime.now());
+          createdAt: widget.memo?.createdAt ?? now,
+          lastActivityAt: now);
+
       final id = await ref.read(memoProvider.notifier).saveMemo(memo);
-      if (_currentMemoId == null) setState(() => _currentMemoId = id);
+
+      if (mounted) {
+        setState(() {
+          _currentMemoId = id;
+          _lastModified = now; // 화면의 최종 수정 시간 업데이트
+          _isSaving = false;   // 저장 완료 시 타이틀 복구
+        });
+      }
     });
   }
 
@@ -73,19 +92,23 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
     final comment = Comment(
         memoId: _currentMemoId!, content: _commentController.text, createdAt: DateTime.now());
     await ref.read(memoProvider.notifier).addComment(comment);
+
+    // 댓글이 달려도 메모의 lastActivityAt이 업데이트되므로 시간 갱신
+    setState(() => _lastModified = DateTime.now());
+
     _commentController.clear();
     _commentFocusNode.unfocus();
     _loadComments();
   }
 
-  // [추가] 실제 삭제 실행 로직
+  // 실제 삭제 실행 로직
   Future<void> _deleteComment(int commentId) async {
     final db = await DatabaseHelper.instance.database;
     await db.delete('comments', where: 'id = ?', whereArgs: [commentId]);
     _loadComments();
   }
 
-  // [추가] 삭제 확인 팝업창
+  // 삭제 확인 팝업창
   void _showDeleteConfirmDialog(int commentId) {
     showDialog(
       context: context,
@@ -109,14 +132,14 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
     );
   }
 
-  // [수정] 댓글 수정 로직
+  // 댓글 수정 로직
   Future<void> _updateComment(int commentId, String newContent) async {
     final db = await DatabaseHelper.instance.database;
     await db.update('comments', {'content': newContent}, where: 'id = ?', whereArgs: [commentId]);
     _loadComments();
   }
 
-  // [수정] 수정용 팝업창
+  // 수정용 팝업창
   void _showEditDialog(Comment comment) {
     final editController = TextEditingController(text: comment.content);
     showDialog(
@@ -144,7 +167,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
     );
   }
 
-  // [수정] 옵션 메뉴 (삭제 버튼 누르면 바로 안 지우고 확인 팝업으로 연결)
+  // 옵션 메뉴
   void _showCommentOptions(Comment comment) {
     showModalBottomSheet(
       context: context,
@@ -166,7 +189,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
               title: const Text('삭제하기'),
               onTap: () {
                 Navigator.pop(context);
-                _showDeleteConfirmDialog(comment.id!); // [핵심] 확인 팝업 호출
+                _showDeleteConfirmDialog(comment.id!);
               },
             ),
           ],
@@ -186,7 +209,8 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('메모'),
+        // [변경] 저장 중일 때 사용자에게 상태를 알려줌
+        title: Text(_isSaving ? '저장 중...' : '메모'),
         actions: [
           if (showDoneButton)
             TextButton(
@@ -224,7 +248,8 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
                             Text("작성 시점: ${_formatDateTime(widget.memo?.createdAt ?? DateTime.now())}",
                                 style: TextStyle(fontSize: 11.sp, color: Colors.grey[500])),
                             SizedBox(height: 2.h),
-                            Text("최종 수정: ${_formatDateTime(widget.memo?.lastActivityAt ?? DateTime.now())}",
+                            // [변경] _lastModified 변수를 사용하여 실시간 수정 시간 반영
+                            Text("최종 수정: ${_formatDateTime(_lastModified ?? DateTime.now())}",
                                 style: TextStyle(fontSize: 11.sp, color: Colors.grey[500], fontWeight: FontWeight.w500)),
                           ],
                         ),
