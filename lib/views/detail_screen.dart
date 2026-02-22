@@ -23,7 +23,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
   int? _currentMemoId;
   List<Comment> _comments = [];
 
-  // [추가] 실시간 수정 시간을 보여주기 위한 변수
+  // 실시간 수정 시간을 보여주기 위한 변수 (메모 본문 수정 시에만 업데이트됨)
   DateTime? _lastModified;
   bool _isSaving = false;
 
@@ -80,7 +80,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
       if (mounted) {
         setState(() {
           _currentMemoId = id;
-          _lastModified = now; // 화면의 최종 수정 시간 업데이트
+          _lastModified = now; // [본문 수정] 시에만 화면의 최종 수정 시간 업데이트
           _isSaving = false;   // 저장 완료 시 타이틀 복구
         });
       }
@@ -91,10 +91,8 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
     if (_commentController.text.isEmpty || _currentMemoId == null) return;
     final comment = Comment(
         memoId: _currentMemoId!, content: _commentController.text, createdAt: DateTime.now());
-    await ref.read(memoProvider.notifier).addComment(comment);
 
-    // 댓글이 달려도 메모의 lastActivityAt이 업데이트되므로 시간 갱신
-    setState(() => _lastModified = DateTime.now());
+    await ref.read(memoProvider.notifier).addComment(comment);
 
     _commentController.clear();
     _commentFocusNode.unfocus();
@@ -209,7 +207,6 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        // [변경] 저장 중일 때 사용자에게 상태를 알려줌
         title: Text(_isSaving ? '저장 중...' : '메모'),
         actions: [
           if (showDoneButton)
@@ -248,20 +245,23 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
                             Text("작성 시점: ${_formatDateTime(widget.memo?.createdAt ?? DateTime.now())}",
                                 style: TextStyle(fontSize: 11.sp, color: Colors.grey[500])),
                             SizedBox(height: 2.h),
-                            // [변경] _lastModified 변수를 사용하여 실시간 수정 시간 반영
                             Text("최종 수정: ${_formatDateTime(_lastModified ?? DateTime.now())}",
                                 style: TextStyle(fontSize: 11.sp, color: Colors.grey[500], fontWeight: FontWeight.w500)),
                           ],
                         ),
                       ),
-                    SizedBox(height: 15.h),
-                    const Divider(),
-                    _buildCommentSection(),
+                    // [수정] 메모가 저장되었을 때만 구분선과 댓글 리스트를 보여줍니다.
+                    if (_currentMemoId != null) ...[
+                      SizedBox(height: 15.h),
+                      const Divider(),
+                      _buildCommentSection(),
+                    ],
                   ],
                 ),
               ),
             ),
-            if (!_memoFocusNode.hasFocus) _buildCommentInput(),
+            // [수정] 본문 입력 중(Focus)이 아니고, 메모가 이미 저장(ID 존재)된 경우에만 하단 댓글 입력바를 보여줍니다.
+            if (!_memoFocusNode.hasFocus && _currentMemoId != null) _buildCommentInput(),
           ],
         ),
       ),
@@ -321,7 +321,8 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(25.r), borderSide: BorderSide.none),
                 contentPadding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 8.h),
               ),
-              enabled: _currentMemoId != null,
+              // _currentMemoId 체크는 이미 build 단계에서 하므로 사실상 항상 활성화 상태입니다.
+              enabled: true,
             ),
           ),
           SizedBox(width: 8.w),

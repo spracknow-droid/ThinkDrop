@@ -17,11 +17,11 @@ class MemoNotifier extends StateNotifier<List<Memo>> {
 
   // 1. 메모 불러오기 (최신 활동 순으로 정렬)
   Future<void> refreshMemos() async {
-    final result = await _db.getAllMemos(); // DatabaseHelper에 추가한 getAllMemos 사용
+    final result = await _db.getAllMemos(); // DatabaseHelper에 정의된 전체 조회 사용
     state = result.map((json) => Memo.fromMap(json)).toList();
   }
 
-  // 2. [신규 추가] 통합 검색 기능
+  // 2. 통합 검색 기능
   // 검색어가 있으면 검색 결과를, 없으면 전체 목록을 보여줍니다.
   Future<void> searchMemos(String query) async {
     if (query.isEmpty) {
@@ -29,12 +29,12 @@ class MemoNotifier extends StateNotifier<List<Memo>> {
       return;
     }
 
-    // DatabaseHelper에 새로 만든 searchMemosAndComments 호출
+    // DatabaseHelper의 통합 검색 호출
     final result = await _db.searchMemosAndComments(query);
     state = result.map((json) => Memo.fromMap(json)).toList();
   }
 
-  // 3. 메모 추가/수정 (자동 저장을 위해 호출될 함수)
+  // 3. 메모 추가/수정 (본문 수정 시에만 호출됨)
   Future<int> saveMemo(Memo memo) async {
     final db = await _db.database;
     int id;
@@ -47,23 +47,18 @@ class MemoNotifier extends StateNotifier<List<Memo>> {
     return id;
   }
 
-  // 4. 댓글 추가 (추가 시 부모 메모의 last_activity_at을 갱신하여 최상단으로 올림)
+  // 4. [수정됨] 댓글 추가 (메모의 수정 시간은 건드리지 않음)
   Future<void> addComment(Comment comment) async {
     final db = await _db.database;
-    await db.insert('comments', comment.toMap());
 
-    // 부모 메모의 활동 시간 업데이트 (스마트 정렬의 핵심)
-    await db.update(
-      'memos',
-      {'last_activity_at': DateTime.now().toIso8601String()},
-      where: 'id = ?',
-      whereArgs: [comment.memoId],
-    );
+    // 댓글만 저장합니다.
+    // 기존에 부모 메모의 last_activity_at을 업데이트하던 로직을 제거했습니다.
+    await db.insert('comments', comment.toMap());
 
     await refreshMemos();
   }
 
-  // 5. 메모 삭제 (Cascade Delete 작동으로 댓글도 자동 삭제됨)
+  // 5. 메모 삭제
   Future<void> deleteMemo(int id) async {
     final db = await _db.database;
     await db.delete('memos', where: 'id = ?', whereArgs: [id]);

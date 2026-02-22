@@ -21,13 +21,11 @@ class DatabaseHelper {
       path,
       version: 1,
       onCreate: _createDB,
-      // 외래 키(Foreign Key) 활성화 (Cascade Delete를 위해 필수)
       onConfigure: (db) async => await db.execute('PRAGMA foreign_keys = ON'),
     );
   }
 
   Future _createDB(Database db, int version) async {
-    // 1. 메모 테이블 생성
     await db.execute('''
       CREATE TABLE memos (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -37,7 +35,6 @@ class DatabaseHelper {
       )
     ''');
 
-    // 2. 댓글 테이블 생성 (Cascade Delete 적용)
     await db.execute('''
       CREATE TABLE comments (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -49,25 +46,34 @@ class DatabaseHelper {
     ''');
   }
 
-  // --- [추가된 기능] 데이터 조회 및 검색 로직 ---
+  // --- [핵심 수정] 본문 수정 시간과 최신 댓글 시간 중 더 늦은 시간을 '활동 시간'으로 정의합니다. ---
 
   /// 본문과 댓글을 통합 검색하는 함수
   Future<List<Map<String, dynamic>>> searchMemosAndComments(String query) async {
     final db = await instance.database;
 
-    // 메모 본문(m.content)이나 댓글 내용(c.content)에 검색어가 포함된 메모를 중복 없이(DISTINCT) 가져옵니다.
-    // JOIN을 사용하여 두 테이블을 한 번에 훑습니다.
+    // 1. 메모 본문과 댓글 시간을 비교하여 더 큰 값을 'effective_last_activity'로 정의합니다.
+    // 2. WHERE 절에서 본문 혹은 댓글에 키워드가 있는 메모를 필터링합니다.
     return await db.rawQuery('''
-      SELECT DISTINCT m.* FROM memos m
+      SELECT DISTINCT m.*, 
+      (SELECT MAX(t) FROM (SELECT m.last_activity_at AS t UNION SELECT MAX(c.created_at) FROM comments c WHERE c.memo_id = m.id)) as effective_last_activity
+      FROM memos m
       LEFT JOIN comments c ON m.id = c.memo_id
       WHERE m.content LIKE ? OR c.content LIKE ?
-      ORDER BY m.last_activity_at DESC
+      ORDER BY effective_last_activity DESC
     ''', ['%$query%', '%$query%']);
   }
 
-  /// 전체 메모 목록을 가져오는 함수 (검색어가 없을 때 사용)
+  /// 전체 메모 목록을 가져오는 함수 (정렬 기준 강화)
   Future<List<Map<String, dynamic>>> getAllMemos() async {
     final db = await instance.database;
-    return await db.query('memos', orderBy: 'last_activity_at DESC');
+
+    // 모든 메모에 대해 '본문 수정일'과 '최신 댓글일' 중 더 늦은 시간을 계산하여 정렬합니다.
+    return await db.rawQuery('''
+      SELECT m.*, 
+      (SELECT MAX(t) FROM (SELECT m.last_activity_at AS t UNION SELECT MAX(c.created_at) FROM comments c WHERE c.memo_id = m.id)) as effective_last_activity
+      FROM memos m
+      ORDER BY effective_last_activity DESC
+    ''');
   }
 }
