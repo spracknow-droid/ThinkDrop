@@ -78,13 +78,19 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
     _loadComments();
   }
 
+  // 날짜 포맷팅 공통 함수
+  String _formatDateTime(DateTime dt) {
+    return "${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')} "
+        "${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}:${dt.second.toString().padLeft(2, '0')}";
+  }
+
   @override
   Widget build(BuildContext context) {
     final bool showDoneButton = _memoFocusNode.hasFocus;
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('메모'), // 요청하신 대로 '메모'로 유지
+        title: const Text('메모'),
         actions: [
           if (showDoneButton)
             TextButton(
@@ -101,10 +107,11 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
               child: SingleChildScrollView(
                 physics: const BouncingScrollPhysics(),
                 child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // 본문 영역
+                    // --- 본문 영역 ---
                     Padding(
-                      padding: EdgeInsets.all(20.w),
+                      padding: EdgeInsets.fromLTRB(20.w, 20.h, 20.w, 10.h),
                       child: TextField(
                         controller: _memoController,
                         focusNode: _memoFocusNode,
@@ -117,8 +124,34 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
                         onChanged: _autoSave,
                       ),
                     ),
+
+                    // [수정된 부분] 작성 시점 및 최종 수정 시점 표시
+                    if (widget.memo != null || _currentMemoId != null)
+                      Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 20.w),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              "작성 시점: ${_formatDateTime(widget.memo?.createdAt ?? DateTime.now())}",
+                              style: TextStyle(fontSize: 11.sp, color: Colors.grey[500]),
+                            ),
+                            SizedBox(height: 2.h),
+                            Text(
+                              "최종 수정: ${_formatDateTime(widget.memo?.lastActivityAt ?? DateTime.now())}",
+                              style: TextStyle(
+                                  fontSize: 11.sp,
+                                  color: Colors.grey[500],
+                                  fontWeight: FontWeight.w500),
+                            ),
+                          ],
+                        ),
+                      ),
+
+                    SizedBox(height: 15.h),
                     const Divider(),
-                    // 댓글 영역
+
+                    // --- 댓글 영역 ---
                     _buildCommentSection(),
                   ],
                 ),
@@ -152,10 +185,8 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
               children: [
                 Text(c.content, style: TextStyle(fontSize: 14.sp)),
                 SizedBox(height: 6.h),
-                // [핵심 변경] 연-월-일 시:분:초 포맷팅 적용
                 Text(
-                  "${c.createdAt.year}-${c.createdAt.month.toString().padLeft(2, '0')}-${c.createdAt.day.toString().padLeft(2, '0')} "
-                      "${c.createdAt.hour.toString().padLeft(2, '0')}:${c.createdAt.minute.toString().padLeft(2, '0')}:${c.createdAt.second.toString().padLeft(2, '0')}",
+                  _formatDateTime(c.createdAt),
                   style: TextStyle(fontSize: 11.sp, color: Colors.grey[600]),
                 ),
               ],
