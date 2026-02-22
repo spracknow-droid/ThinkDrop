@@ -48,4 +48,26 @@ class DatabaseHelper {
       )
     ''');
   }
+
+  // --- [추가된 기능] 데이터 조회 및 검색 로직 ---
+
+  /// 본문과 댓글을 통합 검색하는 함수
+  Future<List<Map<String, dynamic>>> searchMemosAndComments(String query) async {
+    final db = await instance.database;
+
+    // 메모 본문(m.content)이나 댓글 내용(c.content)에 검색어가 포함된 메모를 중복 없이(DISTINCT) 가져옵니다.
+    // JOIN을 사용하여 두 테이블을 한 번에 훑습니다.
+    return await db.rawQuery('''
+      SELECT DISTINCT m.* FROM memos m
+      LEFT JOIN comments c ON m.id = c.memo_id
+      WHERE m.content LIKE ? OR c.content LIKE ?
+      ORDER BY m.last_activity_at DESC
+    ''', ['%$query%', '%$query%']);
+  }
+
+  /// 전체 메모 목록을 가져오는 함수 (검색어가 없을 때 사용)
+  Future<List<Map<String, dynamic>>> getAllMemos() async {
+    final db = await instance.database;
+    return await db.query('memos', orderBy: 'last_activity_at DESC');
+  }
 }
