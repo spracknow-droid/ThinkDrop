@@ -1,4 +1,6 @@
+import 'package:flutter/foundation.dart'; // debugPrint용
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:sqflite/sqflite.dart'; // ConflictAlgorithm 사용용
 import '../models/memo.dart';
 import '../models/comment.dart';
 import '../core/database_helper.dart';
@@ -17,51 +19,92 @@ class MemoNotifier extends StateNotifier<List<Memo>> {
 
   // 1. 메모 불러오기 (최신 활동 순으로 정렬)
   Future<void> refreshMemos() async {
-    final result = await _db.getAllMemos(); // DatabaseHelper에 정의된 전체 조회 사용
-    state = result.map((json) => Memo.fromMap(json)).toList();
+    try {
+      final result = await _db.getAllMemos();
+      state = result.map((json) => Memo.fromMap(json)).toList();
+    } catch (e) {
+      debugPrint("메모 목록 갱신 실패: $e");
+    }
   }
 
   // 2. 통합 검색 기능
-  // 검색어가 있으면 검색 결과를, 없으면 전체 목록을 보여줍니다.
   Future<void> searchMemos(String query) async {
     if (query.isEmpty) {
-      await refreshMemos(); // 검색어가 없으면 다시 전체 목록으로
+      await refreshMemos();
       return;
     }
 
-    // DatabaseHelper의 통합 검색 호출
-    final result = await _db.searchMemosAndComments(query);
-    state = result.map((json) => Memo.fromMap(json)).toList();
+    try {
+      final result = await _db.searchMemosAndComments(query);
+      state = result.map((json) => Memo.fromMap(json)).toList();
+    } catch (e) {
+      debugPrint("검색 실패: $e");
+    }
   }
 
-  // 3. 메모 추가/수정 (본문 수정 시에만 호출됨)
+  // 3. 메모 추가/수정 (트랜잭션 및 충돌 방지 로직 적용)
   Future<int> saveMemo(Memo memo) async {
     final db = await _db.database;
-    int id;
-    if (memo.id == null) {
-      id = await db.insert('memos', memo.toMap());
-    } else {
-      id = await db.update('memos', memo.toMap(), where: 'id = ?', whereArgs: [memo.id]);
+    int savedId;
+
+    try {
+      // [핵심 수정] 트랜잭션을 사용하여 쓰기 작업이 중단되지 않도록 보장합니다.
+      savedId = await db.transaction((txn) async {
+        if (memo.id == null) {
+          // 신규 작성
+          return await txn.insert(
+            'memos',
+            memo.toMap(),
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+        } else {
+          // 수정
+          await txn.update(
+            'memos',
+            memo.toMap(),
+            where: 'id = ?',
+            whereArgs: [memo.id],
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+          return memo.id!;
+        }
+      });
+
+      // [핵심 수정] DB 쓰기가 완전히 끝난 것을 확인(await)한 후 UI를 갱신합니다.
+      await refreshMemos();
+      return savedId;
+    } catch (e) {
+      debugPrint("메모 저장 중 치명적 에러: $e");
+      rethrow; // 에러를 UI(DetailScreen)로 던져서 _isSaving 상태 등을 해제하게 함
     }
-    await refreshMemos();
-    return id;
   }
 
-  // 4. [수정됨] 댓글 추가 (메모의 수정 시간은 건드리지 않음)
+  // 4. 댓글 추가
   Future<void> addComment(Comment comment) async {
-    final db = await _db.database;
+    try {
+      final db = await _db.database;
+      await db.insert(
+        'comments',
+        comment.toMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
 
-    // 댓글만 저장합니다.
-    // 기존에 부모 메모의 last_activity_at을 업데이트하던 로직을 제거했습니다.
-    await db.insert('comments', comment.toMap());
-
-    await refreshMemos();
+      // 댓글 추가 후에도 목록의 '최근 활동 시간' 정렬을 위해 갱신 필요
+      await refreshMemos();
+    } catch (e) {
+      debugPrint("댓글 추가 실패: $e");
+    }
   }
 
   // 5. 메모 삭제
   Future<void> deleteMemo(int id) async {
-    final db = await _db.database;
-    await db.delete('memos', where: 'id = ?', whereArgs: [id]);
-    await refreshMemos();
+    try {
+      final db = await _db.database;
+      // 외래키 ON DELETE CASCADE 설정으로 관련 댓글은 자동 삭제됨
+      await db.delete('memos', where: 'id = ?', whereArgs: [id]);
+      await refreshMemos();
+    } catch (e) {
+      debugPrint("메모 삭제 실패: $e");
+    }
   }
 }

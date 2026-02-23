@@ -42,7 +42,9 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
 
   @override
   void dispose() {
-    EasyDebounce.cancel('memo-saver');
+    // [보안책 1] 화면을 나갈 때(뒤로가기 등) 아직 실행되지 않은 저장 예약이 있다면 즉시 실행합니다.
+    EasyDebounce.fire('memo-saver');
+
     _memoFocusNode.dispose();
     _commentFocusNode.dispose();
     _memoController.dispose();
@@ -60,30 +62,41 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
     });
   }
 
+  // [수정] 실제 저장 로직을 별도 함수로 분리하여 재사용성을 높였습니다.
+  Future<void> _performSave() async {
+    final content = _memoController.text;
+    if (content.isEmpty) return;
+
+    if (mounted && !_isSaving) setState(() => _isSaving = true);
+
+    final now = DateTime.now();
+    final memo = Memo(
+        id: _currentMemoId,
+        content: content,
+        createdAt: widget.memo?.createdAt ?? now,
+        lastActivityAt: now);
+
+    final id = await ref.read(memoProvider.notifier).saveMemo(memo);
+
+    if (mounted) {
+      setState(() {
+        _currentMemoId = id;
+        _lastModified = now;
+        _isSaving = false;
+      });
+      // 메모가 처음 생성된 직후라면 댓글 목록 섹션을 활성화하기 위해 초기화합니다.
+      if (widget.memo == null && _comments.isEmpty) _loadComments();
+    }
+  }
+
   void _autoSave(String content) {
     if (content.isEmpty) return;
 
     if (!_isSaving) setState(() => _isSaving = true);
 
+    // [수정] 비즈니스 로직을 _performSave로 넘겨 디바운스 처리합니다.
     EasyDebounce.debounce('memo-saver', const Duration(milliseconds: 500), () async {
-      final now = DateTime.now();
-      final memo = Memo(
-          id: _currentMemoId,
-          content: content,
-          createdAt: widget.memo?.createdAt ?? now,
-          lastActivityAt: now);
-
-      final id = await ref.read(memoProvider.notifier).saveMemo(memo);
-
-      if (mounted) {
-        setState(() {
-          _currentMemoId = id;
-          _lastModified = now;
-          _isSaving = false;
-        });
-        // 메모가 처음 생성된 직후라면 댓글 목록을 한 번 불러와 줍니다.
-        if (widget.memo == null) _loadComments();
-      }
+      await _performSave();
     });
   }
 
@@ -99,6 +112,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
     _loadComments();
   }
 
+  // ... (기타 삭제/수정/다이얼로그 로직은 이전과 동일) ...
   Future<void> _deleteComment(int commentId) async {
     final db = await DatabaseHelper.instance.database;
     await db.delete('comments', where: 'id = ?', whereArgs: [commentId]);
@@ -112,17 +126,8 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
         title: const Text('삭제 확인'),
         content: const Text('정말 이 내용을 삭제하시겠습니까?\n삭제된 내용은 복구할 수 없습니다.'),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('취소', style: TextStyle(color: Colors.grey)),
-          ),
-          TextButton(
-            onPressed: () {
-              _deleteComment(commentId);
-              Navigator.pop(context);
-            },
-            child: const Text('삭제', style: TextStyle(color: Colors.red)),
-          ),
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('취소', style: TextStyle(color: Colors.grey))),
+          TextButton(onPressed: () { _deleteComment(commentId); Navigator.pop(context); }, child: const Text('삭제', style: TextStyle(color: Colors.red))),
         ],
       ),
     );
@@ -140,22 +145,10 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('생각 수정'),
-        content: TextField(
-          controller: editController,
-          maxLines: null,
-          decoration: const InputDecoration(hintText: "수정할 내용을 입력하세요"),
-        ),
+        content: TextField(controller: editController, maxLines: null, decoration: const InputDecoration(hintText: "수정할 내용을 입력하세요")),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context), child: const Text('취소')),
-          TextButton(
-            onPressed: () {
-              if (editController.text.isNotEmpty) {
-                _updateComment(comment.id!, editController.text);
-                Navigator.pop(context);
-              }
-            },
-            child: const Text('저장'),
-          ),
+          TextButton(onPressed: () { if (editController.text.isNotEmpty) { _updateComment(comment.id!, editController.text); Navigator.pop(context); } }, child: const Text('저장')),
         ],
       ),
     );
@@ -169,22 +162,8 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            ListTile(
-              leading: const Icon(Icons.edit, color: Colors.blue),
-              title: const Text('수정하기'),
-              onTap: () {
-                Navigator.pop(context);
-                _showEditDialog(comment);
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.delete, color: Colors.red),
-              title: const Text('삭제하기'),
-              onTap: () {
-                Navigator.pop(context);
-                _showDeleteConfirmDialog(comment.id!);
-              },
-            ),
+            ListTile(leading: const Icon(Icons.edit, color: Colors.blue), title: const Text('수정하기'), onTap: () { Navigator.pop(context); _showEditDialog(comment); }),
+            ListTile(leading: const Icon(Icons.delete, color: Colors.red), title: const Text('삭제하기'), onTap: () { Navigator.pop(context); _showDeleteConfirmDialog(comment.id!); }),
           ],
         ),
       ),
@@ -206,7 +185,11 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
         actions: [
           if (showDoneButton)
             TextButton(
-              onPressed: () => _memoFocusNode.unfocus(),
+              onPressed: () {
+                _memoFocusNode.unfocus();
+                // [보안책 2] 완료 버튼을 누르는 순간 디바운스를 건너뛰고 즉시 저장을 실행합니다.
+                EasyDebounce.fire('memo-saver');
+              },
               child: const Text('완료', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.deepPurple)),
             ),
         ],
@@ -234,8 +217,6 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
                         onChanged: _autoSave,
                       ),
                     ),
-
-                    // 1. 메모 ID가 생성된 이후에만 '시점' 정보를 노출합니다.
                     if (_currentMemoId != null)
                       Padding(
                         padding: EdgeInsets.symmetric(horizontal: 20.w),
@@ -250,8 +231,6 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
                           ],
                         ),
                       ),
-
-                    // 2. 메모 ID가 생성된 이후에만 댓글 리스트 영역을 노출합니다.
                     if (_currentMemoId != null) ...[
                       SizedBox(height: 15.h),
                       const Divider(),
@@ -261,8 +240,6 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
                 ),
               ),
             ),
-
-            // 3. [핵심] 키보드가 닫혀 있고 + 동시에 메모 ID가 존재할 때만 하단 댓글 입력창을 노출합니다.
             if (!_memoFocusNode.hasFocus && _currentMemoId != null)
               _buildCommentInput(),
           ],
