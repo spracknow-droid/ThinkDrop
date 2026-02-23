@@ -23,7 +23,6 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
   int? _currentMemoId;
   List<Comment> _comments = [];
 
-  // 실시간 수정 시간을 보여주기 위한 변수 (메모 본문 수정 시에만 업데이트됨)
   DateTime? _lastModified;
   bool _isSaving = false;
 
@@ -43,7 +42,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
 
   @override
   void dispose() {
-    EasyDebounce.cancel('memo-saver'); // 종료 시 디바운스 취소
+    EasyDebounce.cancel('memo-saver');
     _memoFocusNode.dispose();
     _commentFocusNode.dispose();
     _memoController.dispose();
@@ -64,7 +63,6 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
   void _autoSave(String content) {
     if (content.isEmpty) return;
 
-    // 타이틀을 '저장 중...'으로 바꾸기 위해 상태 변경
     if (!_isSaving) setState(() => _isSaving = true);
 
     EasyDebounce.debounce('memo-saver', const Duration(milliseconds: 500), () async {
@@ -80,9 +78,11 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
       if (mounted) {
         setState(() {
           _currentMemoId = id;
-          _lastModified = now; // [본문 수정] 시에만 화면의 최종 수정 시간 업데이트
-          _isSaving = false;   // 저장 완료 시 타이틀 복구
+          _lastModified = now;
+          _isSaving = false;
         });
+        // 메모가 처음 생성된 직후라면 댓글 목록을 한 번 불러와 줍니다.
+        if (widget.memo == null) _loadComments();
       }
     });
   }
@@ -99,14 +99,12 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
     _loadComments();
   }
 
-  // 실제 삭제 실행 로직
   Future<void> _deleteComment(int commentId) async {
     final db = await DatabaseHelper.instance.database;
     await db.delete('comments', where: 'id = ?', whereArgs: [commentId]);
     _loadComments();
   }
 
-  // 삭제 확인 팝업창
   void _showDeleteConfirmDialog(int commentId) {
     showDialog(
       context: context,
@@ -130,14 +128,12 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
     );
   }
 
-  // 댓글 수정 로직
   Future<void> _updateComment(int commentId, String newContent) async {
     final db = await DatabaseHelper.instance.database;
     await db.update('comments', {'content': newContent}, where: 'id = ?', whereArgs: [commentId]);
     _loadComments();
   }
 
-  // 수정용 팝업창
   void _showEditDialog(Comment comment) {
     final editController = TextEditingController(text: comment.content);
     showDialog(
@@ -165,7 +161,6 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
     );
   }
 
-  // 옵션 메뉴
   void _showCommentOptions(Comment comment) {
     showModalBottomSheet(
       context: context,
@@ -232,11 +227,16 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
                         focusNode: _memoFocusNode,
                         maxLines: null,
                         style: TextStyle(fontSize: 18.sp, height: 1.6),
-                        decoration: const InputDecoration(hintText: '여기에 생각을 놓아 두세요.', border: InputBorder.none),
+                        decoration: const InputDecoration(
+                            hintText: '여기에 생각을 놓아 두세요.',
+                            border: InputBorder.none
+                        ),
                         onChanged: _autoSave,
                       ),
                     ),
-                    if (widget.memo != null || _currentMemoId != null)
+
+                    // 1. 메모 ID가 생성된 이후에만 '시점' 정보를 노출합니다.
+                    if (_currentMemoId != null)
                       Padding(
                         padding: EdgeInsets.symmetric(horizontal: 20.w),
                         child: Column(
@@ -250,7 +250,8 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
                           ],
                         ),
                       ),
-                    // [수정] 메모가 저장되었을 때만 구분선과 댓글 리스트를 보여줍니다.
+
+                    // 2. 메모 ID가 생성된 이후에만 댓글 리스트 영역을 노출합니다.
                     if (_currentMemoId != null) ...[
                       SizedBox(height: 15.h),
                       const Divider(),
@@ -260,8 +261,10 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
                 ),
               ),
             ),
-            // [수정] 본문 입력 중(Focus)이 아니고, 메모가 이미 저장(ID 존재)된 경우에만 하단 댓글 입력바를 보여줍니다.
-            if (!_memoFocusNode.hasFocus && _currentMemoId != null) _buildCommentInput(),
+
+            // 3. [핵심] 키보드가 닫혀 있고 + 동시에 메모 ID가 존재할 때만 하단 댓글 입력창을 노출합니다.
+            if (!_memoFocusNode.hasFocus && _currentMemoId != null)
+              _buildCommentInput(),
           ],
         ),
       ),
@@ -294,7 +297,11 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
               ),
             ),
           )),
-          if (_comments.isEmpty) const Center(child: Text('아직 추가된 생각이 없습니다.')),
+          if (_comments.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 20),
+              child: Center(child: Text('아직 추가된 생각이 없습니다.', style: TextStyle(color: Colors.grey))),
+            ),
           SizedBox(height: 20.h),
         ],
       ),
@@ -321,8 +328,6 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(25.r), borderSide: BorderSide.none),
                 contentPadding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 8.h),
               ),
-              // _currentMemoId 체크는 이미 build 단계에서 하므로 사실상 항상 활성화 상태입니다.
-              enabled: true,
             ),
           ),
           SizedBox(width: 8.w),
