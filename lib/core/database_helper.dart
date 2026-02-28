@@ -46,14 +46,20 @@ class DatabaseHelper {
     ''');
   }
 
-  // --- [핵심 수정] 본문 수정 시간과 최신 댓글 시간 중 더 늦은 시간을 '활동 시간'으로 정의합니다. ---
+  // --- 메모 관련 쿼리 ---
 
-  /// 본문과 댓글을 통합 검색하는 함수
+  Future<List<Map<String, dynamic>>> getAllMemos() async {
+    final db = await database;
+    return await db.rawQuery('''
+      SELECT m.*, 
+      (SELECT MAX(t) FROM (SELECT m.last_activity_at AS t UNION SELECT MAX(c.created_at) FROM comments c WHERE c.memo_id = m.id)) as effective_last_activity
+      FROM memos m
+      ORDER BY effective_last_activity DESC
+    ''');
+  }
+
   Future<List<Map<String, dynamic>>> searchMemosAndComments(String query) async {
-    final db = await instance.database;
-
-    // 1. 메모 본문과 댓글 시간을 비교하여 더 큰 값을 'effective_last_activity'로 정의합니다.
-    // 2. WHERE 절에서 본문 혹은 댓글에 키워드가 있는 메모를 필터링합니다.
+    final db = await database;
     return await db.rawQuery('''
       SELECT DISTINCT m.*, 
       (SELECT MAX(t) FROM (SELECT m.last_activity_at AS t UNION SELECT MAX(c.created_at) FROM comments c WHERE c.memo_id = m.id)) as effective_last_activity
@@ -64,16 +70,31 @@ class DatabaseHelper {
     ''', ['%$query%', '%$query%']);
   }
 
-  /// 전체 메모 목록을 가져오는 함수 (정렬 기준 강화)
-  Future<List<Map<String, dynamic>>> getAllMemos() async {
-    final db = await instance.database;
+  // --- 댓글 관련 쿼리 (신규 추가 및 정리) ---
 
-    // 모든 메모에 대해 '본문 수정일'과 '최신 댓글일' 중 더 늦은 시간을 계산하여 정렬합니다.
-    return await db.rawQuery('''
-      SELECT m.*, 
-      (SELECT MAX(t) FROM (SELECT m.last_activity_at AS t UNION SELECT MAX(c.created_at) FROM comments c WHERE c.memo_id = m.id)) as effective_last_activity
-      FROM memos m
-      ORDER BY effective_last_activity DESC
-    ''');
+  Future<List<Map<String, dynamic>>> getCommentsByMemoId(int memoId) async {
+    final db = await database;
+    // [수정 완료] whereArgs를 정확히 전달하여 쿼리가 정상 동작하도록 함
+    return await db.query(
+      'comments',
+      where: 'memo_id = ?',
+      whereArgs: [memoId],
+      orderBy: 'created_at DESC',
+    );
+  }
+
+  Future<int> insertComment(Map<String, dynamic> row) async {
+    final db = await database;
+    return await db.insert('comments', row, conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  Future<int> updateComment(int id, String content) async {
+    final db = await database;
+    return await db.update('comments', {'content': content}, where: 'id = ?', whereArgs: [id]);
+  }
+
+  Future<int> deleteComment(int id) async {
+    final db = await database;
+    return await db.delete('comments', where: 'id = ?', whereArgs: [id]);
   }
 }

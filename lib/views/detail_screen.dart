@@ -5,7 +5,6 @@ import 'package:easy_debounce/easy_debounce.dart';
 import '../models/memo.dart';
 import '../models/comment.dart';
 import '../providers/memo_provider.dart';
-import '../core/database_helper.dart';
 
 class DetailScreen extends ConsumerStatefulWidget {
   final Memo? memo;
@@ -42,9 +41,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
 
   @override
   void dispose() {
-    // [보안책 1] 화면을 나갈 때(뒤로가기 등) 아직 실행되지 않은 저장 예약이 있다면 즉시 실행합니다.
     EasyDebounce.fire('memo-saver');
-
     _memoFocusNode.dispose();
     _commentFocusNode.dispose();
     _memoController.dispose();
@@ -52,17 +49,17 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
     super.dispose();
   }
 
+  // [개선] DB 직접 접근 대신 Provider를 통해 댓글을 로드합니다.
   Future<void> _loadComments() async {
     if (_currentMemoId == null) return;
-    final db = await DatabaseHelper.instance.database;
-    final result = await db.query('comments',
-        where: 'memo_id = ?', whereArgs: [_currentMemoId], orderBy: 'created_at DESC');
-    setState(() {
-      _comments = result.map((json) => Comment.fromMap(json)).toList();
-    });
+    final comments = await ref.read(memoProvider.notifier).getComments(_currentMemoId!);
+    if (mounted) {
+      setState(() {
+        _comments = comments;
+      });
+    }
   }
 
-  // [수정] 실제 저장 로직을 별도 함수로 분리하여 재사용성을 높였습니다.
   Future<void> _performSave() async {
     final content = _memoController.text;
     if (content.isEmpty) return;
@@ -84,22 +81,19 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
         _lastModified = now;
         _isSaving = false;
       });
-      // 메모가 처음 생성된 직후라면 댓글 목록 섹션을 활성화하기 위해 초기화합니다.
       if (widget.memo == null && _comments.isEmpty) _loadComments();
     }
   }
 
   void _autoSave(String content) {
     if (content.isEmpty) return;
-
     if (!_isSaving) setState(() => _isSaving = true);
-
-    // [수정] 비즈니스 로직을 _performSave로 넘겨 디바운스 처리합니다.
     EasyDebounce.debounce('memo-saver', const Duration(milliseconds: 500), () async {
       await _performSave();
     });
   }
 
+  // [개선] Provider를 통해 댓글을 추가합니다.
   void _addComment() async {
     if (_commentController.text.isEmpty || _currentMemoId == null) return;
     final comment = Comment(
@@ -112,10 +106,9 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
     _loadComments();
   }
 
-  // ... (기타 삭제/수정/다이얼로그 로직은 이전과 동일) ...
+  // [개선] Provider를 통해 댓글을 삭제합니다.
   Future<void> _deleteComment(int commentId) async {
-    final db = await DatabaseHelper.instance.database;
-    await db.delete('comments', where: 'id = ?', whereArgs: [commentId]);
+    await ref.read(memoProvider.notifier).deleteComment(commentId);
     _loadComments();
   }
 
@@ -133,9 +126,9 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
     );
   }
 
+  // [개선] Provider를 통해 댓글을 수정합니다.
   Future<void> _updateComment(int commentId, String newContent) async {
-    final db = await DatabaseHelper.instance.database;
-    await db.update('comments', {'content': newContent}, where: 'id = ?', whereArgs: [commentId]);
+    await ref.read(memoProvider.notifier).updateComment(commentId, newContent);
     _loadComments();
   }
 
@@ -187,7 +180,6 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
             TextButton(
               onPressed: () {
                 _memoFocusNode.unfocus();
-                // [보안책 2] 완료 버튼을 누르는 순간 디바운스를 건너뛰고 즉시 저장을 실행합니다.
                 EasyDebounce.fire('memo-saver');
               },
               child: const Text('완료', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.deepPurple)),
