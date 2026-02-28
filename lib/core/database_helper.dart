@@ -21,7 +21,11 @@ class DatabaseHelper {
       path,
       version: 1,
       onCreate: _createDB,
-      onConfigure: (db) async => await db.execute('PRAGMA foreign_keys = ON'),
+      onConfigure: (db) async {
+        await db.execute('PRAGMA foreign_keys = ON');
+        // 용량 최적화: 삭제된 공간을 재사용하도록 설정
+        await db.execute('PRAGMA auto_vacuum = FULL');
+      },
     );
   }
 
@@ -46,8 +50,13 @@ class DatabaseHelper {
     ''');
   }
 
-  // --- 메모 관련 쿼리 ---
+  // 물리적 공간 최적화 실행 (필요 시 호출)
+  Future<void> vacuum() async {
+    final db = await database;
+    await db.execute('VACUUM');
+  }
 
+  // --- 메모 및 댓글 쿼리 (이전과 동일하되 로직 유지) ---
   Future<List<Map<String, dynamic>>> getAllMemos() async {
     final db = await database;
     return await db.rawQuery('''
@@ -70,22 +79,14 @@ class DatabaseHelper {
     ''', ['%$query%', '%$query%']);
   }
 
-  // --- 댓글 관련 쿼리 (신규 추가 및 정리) ---
-
   Future<List<Map<String, dynamic>>> getCommentsByMemoId(int memoId) async {
     final db = await database;
-    // [수정 완료] whereArgs를 정확히 전달하여 쿼리가 정상 동작하도록 함
-    return await db.query(
-      'comments',
-      where: 'memo_id = ?',
-      whereArgs: [memoId],
-      orderBy: 'created_at DESC',
-    );
+    return await db.query('comments', where: 'memo_id = ?', whereArgs: [memoId], orderBy: 'created_at DESC');
   }
 
   Future<int> insertComment(Map<String, dynamic> row) async {
     final db = await database;
-    return await db.insert('comments', row, conflictAlgorithm: ConflictAlgorithm.replace);
+    return await db.insert('comments', row);
   }
 
   Future<int> updateComment(int id, String content) async {
