@@ -11,10 +11,20 @@ final memoProvider = StateNotifierProvider<MemoNotifier, List<Memo>>((ref) {
 
 class MemoNotifier extends StateNotifier<List<Memo>> {
   MemoNotifier() : super([]) {
-    refreshMemos();
+    _init();
   }
 
   final _db = DatabaseHelper.instance;
+
+  Future<void> _init() async {
+    await refreshMemos();
+    // 배포 시에는 로그를 찍지 않고 조용히 용량 최적화(공간 회수)만 수행합니다.
+    try {
+      await _db.database.then((db) => db.execute('VACUUM'));
+    } catch (e) {
+      debugPrint("Database optimization error: $e");
+    }
+  }
 
   Future<void> refreshMemos() async {
     try {
@@ -68,8 +78,7 @@ class MemoNotifier extends StateNotifier<List<Memo>> {
     }
   }
 
-  // --- 댓글 관련 로직 (DatabaseHelper를 통해 캡슐화) ---
-
+  // --- 댓글 관련 로직 ---
   Future<List<Comment>> getComments(int memoId) async {
     try {
       final result = await _db.getCommentsByMemoId(memoId);
